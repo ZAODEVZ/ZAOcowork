@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireSession } from "@/lib/auth";
 import { rowsOrUnread, type QueryResult } from "@/lib/hud-read";
+import { checkSite, openPrs, parseSites, DEFAULT_PR_QUERY, type SiteCheck, type PrRow } from "@/lib/hud-sites";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,6 +44,20 @@ function db() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
+const WATCH_TTL_MS = 60 * 1000;
+let watchCache: { at: number; p: Promise<{ sites: SiteCheck[]; prs: PrRow[] | null }> } | null = null;
+
+function watchCached(now: number) {
+  if (!watchCache || now - watchCache.at >= WATCH_TTL_MS) {
+    const p = Promise.all([
+      Promise.all(parseSites(process.env.HUD_SITES).map((x) => checkSite(x))),
+      openPrs(process.env.GITHUB_TOKEN, process.env.HUD_PR_QUERY || DEFAULT_PR_QUERY),
+    ]).then(([sites, prs]) => ({ sites, prs }));
+    watchCache = { at: now, p };
+  }
+  return watchCache.p;
+}
+
 export async function GET() {
   try {
     await requireSession();
@@ -52,6 +67,10 @@ export async function GET() {
 
   try {
     const supabase = db();
+    // Site watch + PR queue run beside the DB reads; neither can fail the route.
+    // The page polls every 5s, so both are cached for a minute per instance
+    // (GitHub search allows 30 calls a minute).
+    const watchP = watchCached(Date.now());
     const [fleetRes, boardRes, harnessRes] = await Promise.allSettled([
       supabase.from("fleet_status").select("session,state,last_line,updated_at").order("updated_at", { ascending: false }),
       supabase.from("tasks").select("id,title,legacy_id").eq("status", "todo").order("created_at", { ascending: false }).limit(15),
@@ -97,14 +116,17 @@ export async function GET() {
             updated_at: r.updated_at,
           }));
 
+    const { sites, prs } = await watchP;
+
     // Which sources could not be read, so a partial answer says so.
     const unread = [
       fleet === null && "fleet_status",
       board === null && "tasks",
       harnesses === null && "bot_heartbeats",
+      prs === null && "github_prs",
     ].filter((x): x is string => Boolean(x));
 
-    return NextResponse.json({ ok: true, fleet, board, harnesses, unread, ts: new Date().toISOString() });
+    return NextResponse.json({ ok: true, fleet, board, harnesses, sites, prs, unread, ts: new Date().toISOString() });
   } catch (err) {
     console.error("hud data error", err);
     return NextResponse.json({ ok: false, error: "Failed to load fleet" }, { status: 500 });

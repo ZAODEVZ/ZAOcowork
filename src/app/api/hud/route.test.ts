@@ -7,6 +7,14 @@ const { results } = vi.hoisted(() => ({
   results: {} as Record<string, { data: unknown[] | null; error: unknown } | Error>,
 }));
 
+// Site checks and the GitHub search never hit the network in tests.
+vi.mock("@/lib/hud-sites", () => ({
+  DEFAULT_PR_QUERY: "q",
+  parseSites: () => [],
+  checkSite: vi.fn(),
+  openPrs: vi.fn(async () => []),
+}));
+
 vi.mock("@/lib/auth", () => ({ requireSession: vi.fn(async () => ({ user: "t" })) }));
 
 vi.mock("@supabase/supabase-js", () => ({
