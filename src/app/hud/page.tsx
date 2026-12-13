@@ -25,12 +25,29 @@ interface HarnessRow {
   status: string;
   updated_at: string;
 }
+interface SiteRow {
+  name: string;
+  url: string;
+  up: boolean;
+  status: number | null;
+  ms: number | null;
+}
+interface PrRow {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  updated_at: string;
+}
 interface HudData {
   ok: boolean;
   // null = the route could not read that source. Never the same as [].
   fleet: FleetRow[] | null;
   board: BoardRow[] | null;
   harnesses: HarnessRow[] | null;
+  sites?: SiteRow[];
+  prs?: PrRow[] | null;
   unread?: string[];
   ts: string;
 }
@@ -95,6 +112,10 @@ export default function HudPage() {
   const board = data?.board ?? [];
   const harnesses = data?.harnesses ?? [];
   const harnessesDown = harnesses.filter((h) => h.status !== "up");
+  const sites = data?.sites ?? [];
+  const sitesUp = sites.filter((x) => x.up).length;
+  const prsUnread = data !== null && data.prs === null;
+  const prs = data?.prs ?? [];
 
   return (
     <main className="min-h-[100dvh] bg-[#0a1424] text-[#e8eef5] px-4 py-4 pb-24">
@@ -132,6 +153,37 @@ export default function HudPage() {
           <div className="text-[13px] text-[#4a5a70] py-1">Nothing needs you right now.</div>
         )}
       </section>
+
+      {/* SITE WATCH - every ZAO site, checked from the server on each poll. */}
+      <section className="rounded-2xl border border-[#17273c] bg-[#0e1b2d] p-3 mb-4">
+        <h2 className="text-[11px] uppercase tracking-wider text-[#607089] mb-1">Site watch</h2>
+        <div className="text-[22px] font-semibold mb-2" style={{ color: sitesUp === sites.length ? "#e8eef5" : "#d9534f" }}>
+          {data ? `${sitesUp} of ${sites.length} sites up` : "..."}
+        </div>
+        <div className="space-y-1">
+          {sites.map((x) => (
+            <a key={x.url} href={x.url} target="_blank" rel="noreferrer" className="flex items-center justify-between py-1">
+              <span className="flex items-center gap-2 text-[13px]">
+                <span className="w-2 h-2 rounded-full" style={{ background: x.up ? "#3fb950" : "#d9534f" }} />
+                {x.name}
+              </span>
+              <span className="text-[11px] font-mono text-[#607089]">
+                {x.status === null ? "no answer" : `HTTP ${x.status}`}
+                {x.ms !== null ? ` · ${x.ms}ms` : ""}
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      {/* PRs WAITING - open PRs that need a merge, newest first. */}
+      <Section title="PRs waiting" count={prs.length} unread={prsUnread}>
+        {prs.map((p) => (
+          <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className="block">
+            <Row name={p.title} dot="#f5a623" sub={`${p.repo} #${p.number} · ${p.author} · ${ago(p.updated_at)}`} small />
+          </a>
+        ))}
+      </Section>
 
       {/* LOST CONTACT - a lane that stopped reporting. Never dropped silently:
           dropping it hides a dead lane, and trusting its last state shows a lie. */}
