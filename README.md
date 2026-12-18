@@ -76,7 +76,7 @@ downstream is identical.
 | User | Env var | Role |
 |------|---------|------|
 | Zaal | `ZAAL_PASSWORD` | core - also the fallback owner for unowned work (see below) |
-| Iman | `IMAN_PASSWORD` | core (ZAO Devz lead) |
+| Iman | `IMAN_PASSWORD` | core (ZAO CreatorZ lead) |
 | ThyRev | `THYREV_PASSWORD` | core |
 | Samantha | `SAMANTHA_PASSWORD` | core (candytoybox) |
 | Tyler | `TYLER_PASSWORD` | external collaborator (Magnetiq) |
