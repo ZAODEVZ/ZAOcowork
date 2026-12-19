@@ -71,7 +71,7 @@ export const TASK_TYPE_LABELS: Record<TaskType, string> = {
 export type ReviewStatus = "pending" | "approved" | "rejected" | "changes_requested";
 
 export type Category =
-  | "ZAO Devz"
+  | "ZAO CreatorZ"
   | "Site / Tech"
   | "Ops"
   | "Bounty"
@@ -89,13 +89,13 @@ export type Category =
   | "Security";
 
 export const CATEGORIES: Category[] = [
-  "ZAO Devz", "Site / Tech", "Ops", "Bounty", "Other",
+  "ZAO CreatorZ", "Site / Tech", "Ops", "Bounty", "Other",
   "WaveWarZ Zambia", "Recording", "Distribution", "Release", "Artist Onboarding",
   "Social", "Brand", "Content", "Campaigns", "Infrastructure", "Security",
 ];
 
 export const DEV_CATEGORIES: string[] = [
-  "ZAO Devz", "Site / Tech", "Ops", "Bounty", "Infrastructure", "Security", "Other",
+  "ZAO CreatorZ", "Site / Tech", "Ops", "Bounty", "Infrastructure", "Security", "Other",
 ];
 export const MUSIC_CATEGORIES: string[] = ["WaveWarZ Zambia", "Recording", "Distribution", "Release", "Artist Onboarding"];
 export const MARKETING_CATEGORIES: string[] = ["Social", "Brand", "Content", "Campaigns"];
