@@ -101,7 +101,7 @@ const OWNER_BADGE: Record<string, string> = {
 const OWNER_BADGE_FALLBACK = "bg-gray-500/20 text-gray-300 border-gray-500/40";
 
 const CATEGORY_COLOR: Record<string, string> = {
-  "ZAO Devz": "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+  "ZAO CreatorZ": "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
   "Site / Tech": "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
   Ops: "bg-slate-500/15 text-slate-300 border-slate-500/30",
   Bounty: "bg-lime-500/15 text-lime-300 border-lime-500/30",

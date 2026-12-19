@@ -21,7 +21,7 @@ import {
 
 const ROLES: TeamRole[] = ["admin", "lead", "worker"];
 // Team routing (doc 989): the brands a member can be assigned primary/secondary.
-const TEAMS = ["The ZAO", "ZAO Devz", "ZAOstock", "WaveWarZ", "ZABAL Games", "COC Concertz", "ZOE", "Bonfire", "Juke"];
+const TEAMS = ["The ZAO", "ZAO CreatorZ", "ZAOstock", "WaveWarZ", "ZABAL Games", "COC Concertz", "ZOE", "Bonfire", "Juke"];
 
 function isFounder(m: TeamMember): boolean {
   const slug = (m.legacy_owner ?? "").toLowerCase();

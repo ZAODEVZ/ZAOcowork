@@ -52,7 +52,7 @@ const SELECT_COLUMNS = "id, name, slugs, color, active, sort_order, created_at, 
 // the More dropdown range).
 const FALLBACK_SORT_ORDER: Record<string, number> = {
   "The ZAO": 10,
-  "ZAO Devz": 20,
+  "ZAO CreatorZ": 20,
   "ZAOstock": 30,
   "WaveWarZ": 40,
   "COC Concertz": 50,

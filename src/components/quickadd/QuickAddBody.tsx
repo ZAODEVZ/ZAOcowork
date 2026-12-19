@@ -11,7 +11,7 @@ import { VoiceButton } from "./VoiceButton";
 // The core add-task form, shared by the inline bar and the Cmd+K modal.
 //
 // One text input handles everything via NL parse:
-//   `fix login bug !p1 @iman due:fri #zaodevz` -> P1 / Iman / 2026-05-29 / ZAO Devz / title="fix login bug"
+//   `fix login bug !p1 @iman due:fri #zaodevz` -> P1 / Iman / 2026-05-29 / ZAO CreatorZ / title="fix login bug"
 //
 // A chip row below the input shows the parsed fields live so the user knows
 // what will land in the DB before they hit Enter. Empty title disables submit.
