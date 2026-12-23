@@ -18,13 +18,17 @@ update public.brands
    and not exists (select 1 from public.brands where name = 'ZAO CreatorZ');
 
 -- B. Task tags. A task can already carry both names (tagged by the new code
--- before this ran), so keep the first of each tag, in order.
+-- before this ran), so keep only the first "ZAO CreatorZ". Every other tag is
+-- left as it is, repeats included.
 update public.tasks
    set brands = array(select t.b
                         from unnest(array_replace(brands, 'ZAO Devz', 'ZAO CreatorZ'))
                              with ordinality as t(b, i)
-                       group by t.b
-                       order by min(t.i)),
+                       where t.b is distinct from 'ZAO CreatorZ'
+                          or t.i = array_position(
+                               array_replace(brands, 'ZAO Devz', 'ZAO CreatorZ'),
+                               'ZAO CreatorZ')
+                       order by t.i),
        metadata = coalesce(metadata, '{}'::jsonb)
                   || jsonb_build_object('brand_migrated_030', now()),
        updated_at = now()
