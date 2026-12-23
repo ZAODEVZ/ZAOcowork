@@ -48,7 +48,8 @@ export function smartDefaultPhase(priority: Priority, due: string, status: Actio
   return "Define"; // Default = define
 }
 export function asCategory(v: unknown): string {
-  const s = String(v ?? "Other").trim();
+  const raw = String(v ?? "Other").trim();
+  const s = raw === "ZAO Devz" ? "ZAO CreatorZ" : raw; // retired name, until migration 030 has run
   return CATEGORIES.includes(s as (typeof CATEGORIES)[number]) ? s : "Other";
 }
 export function asBool(v: unknown): boolean {
