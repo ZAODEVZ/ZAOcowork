@@ -29,7 +29,7 @@ export const DEFAULT_SITES = [
   "ZAO HUD|https://www.thezao.xyz",
   "ZAOstock|https://zaostock.com",
   "Sparkz|https://trysparkz.com",
-  "SONGCHAINN|https://songchainn.xyz",
+  "SONGCHAINN|https://songchainn.com",
 ];
 
 export function parseSites(raw: string | undefined): { name: string; url: string }[] {
