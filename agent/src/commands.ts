@@ -13,7 +13,8 @@ import { bonfireHook } from './teams';
 import type { TeamEventOp } from './teams';
 import type { ActionItem, ActionStatus, Owner, Priority } from './types';
 import { OWNERS } from './types';
-import { getQuietUntil, setQuietUntil } from './users';
+import { clock, zoneOf } from './morning';
+import { getQuietUntil, getTimezone, setQuietUntil, setTimezone } from './users';
 
 const PRIORITIES: readonly Priority[] = ['P1', 'P2', 'P3'];
 
@@ -443,7 +444,7 @@ export async function cmdAdd(
 // Phase H: build the public /todo/<id> permalink for bot replies so
 // recipients can tap straight to the task. PUBLIC_BASE_URL env
 // overrides the default for staging / local-dev usage.
-function taskUrl(id: string): string {
+export function taskUrl(id: string): string {
   const base = (process.env.PUBLIC_BASE_URL || 'https://www.thezao.xyz').replace(/\/+$/, '');
   return `${base}/todo/${encodeURIComponent(id)}`;
 }
@@ -533,6 +534,35 @@ async function applyStatusCommand(ctx: Context, args: string, status: ActionStat
   } else {
     await ctx.reply(`no item #${id}`);
   }
+}
+
+// The two buttons on the morning message that change the board. True when the task was there.
+export async function closeTask(ctx: Context, id: string): Promise<boolean> {
+  const by = callerDisplayName(ctx);
+  const item = await mutateActions(async (data) => {
+    const result = updateStatus(data.items, id, 'DONE', by);
+    return result && { data, commitMessage: `bot: done #${id} by ${by}`, result };
+  });
+  if (item) fireBonfire('done', item, ctx);
+  return Boolean(item);
+}
+
+/** Not mine: their own task goes back to Open. A shared one stays as it is, and only leaves their morning message.
+ *  'moved' or 'shared', or null when the task is gone. */
+export async function dropTask(ctx: Context, id: string): Promise<'moved' | 'shared' | null> {
+  const me = await ownerForCtx(ctx), by = callerDisplayName(ctx);
+  const { data: board } = await fetchActions(), now = findItemById(board.items, id);
+  if (!now) return null;
+  if (now.owner !== me) return now.owner === 'Both' ? 'shared' : 'moved';
+  const item = await mutateActions(async (data) => {
+    const result = findItemById(data.items, id);
+    if (!result || result.owner !== me) return null;
+    result.owner = 'Open';
+    result.updatedAt = new Date().toISOString();
+    return { data, commitMessage: `bot: assign #${id} -> Open by ${by}`, result };
+  });
+  if (item) fireBonfire('assign', item, ctx, { previousOwner: me });
+  return 'moved';
 }
 
 export async function cmdWip(ctx: Context, args: string): Promise<void> {
@@ -811,7 +841,7 @@ export async function cmdDaily(ctx: Context): Promise<void> {
   await ctx.reply(`Daily digest:\n${listGrouped(data.items)}`);
 }
 
-// Phase J followup - /quiet until HH:MM mutes the 4h nudge for this user
+// Phase J followup - /quiet until HH:MM mutes the morning message for this user
 // until the named time. Formats:
 //   /quiet until 20:00            -> today 20:00 ET (or tomorrow if past)
 //   /quiet until tomorrow 09:00   -> tomorrow 09:00 ET
@@ -879,12 +909,12 @@ export async function cmdQuiet(ctx: Context, args: string): Promise<void> {
   if (!args.trim()) {
     const cur = await getQuietUntil(tgId);
     if (!cur) {
-      await ctx.reply('no quiet override - nudges fire on the normal schedule\n\nusage: /quiet until 20:00 | /quiet until tomorrow 09:00 | /quiet off');
+      await ctx.reply('you get your morning message as normal\n\nusage: /quiet until 20:00 | /quiet until tomorrow 09:00 | /quiet off');
       return;
     }
     const t = new Date(cur).getTime();
     if (t < Date.now()) {
-      await ctx.reply(`quiet expired ${new Date(cur).toLocaleString('en-US', { timeZone: 'America/New_York' })} ET - nudges firing normally`);
+      await ctx.reply(`quiet expired ${new Date(cur).toLocaleString('en-US', { timeZone: 'America/New_York' })} ET - you get your morning message as normal`);
       return;
     }
     await ctx.reply(`quiet until ${new Date(cur).toLocaleString('en-US', { timeZone: 'America/New_York' })} ET\n\n/quiet off to resume`);
@@ -897,8 +927,44 @@ export async function cmdQuiet(ctx: Context, args: string): Promise<void> {
   }
   await setQuietUntil(tgId, parsed.iso);
   if (parsed.iso === null) {
-    await ctx.reply('quiet override cleared - nudges resume on the normal schedule');
+    await ctx.reply('quiet is off - you get your morning message as normal');
   } else {
-    await ctx.reply(`muted ${parsed.label} - 4h nudges paused`);
+    await ctx.reply(`quiet ${parsed.label} - no morning message until then`);
   }
+}
+
+// /timezone singapore            -> where I am
+// /timezone Zaal singapore       -> admin: where someone else is
+export async function cmdTimezone(ctx: Context, args: string): Promise<void> {
+  const me = ctx.from?.id;
+  if (!me) return;
+  const at = (tz: string) => `${tz}, where it is ${clock(Date.now(), tz).time}`;
+  const raw = args.trim();
+  if (!raw) {
+    await ctx.reply(`I have you in ${at(await getTimezone(me))}.\n\nMoved? Send /timezone and the city, like /timezone singapore`);
+    return;
+  }
+  const own = zoneOf(raw);
+  if (own) {
+    await setTimezone(me, own);
+    await ctx.reply(`Got it: ${at(own)}. Your morning message comes at 8.`);
+    return;
+  }
+  const [name, ...rest] = raw.split(/\s+/), tz = zoneOf(rest.join(' '));
+  if (!tz) {
+    await ctx.reply('I do not know that place. Use a big city near you, like singapore, lusaka or new york.');
+    return;
+  }
+  if (!(await isAdmin(ctx))) {
+    await ctx.reply('Only an admin can set it for someone else.');
+    return;
+  }
+  const view = await rosterView();
+  const who = [...view.ownerByTgId].find(([, owner]) => String(owner).toLowerCase() === name.toLowerCase());
+  if (!who) {
+    await ctx.reply(`I do not know ${name}.`);
+    return;
+  }
+  await setTimezone(who[0], tz);
+  await ctx.reply(`${who[1]} is in ${at(tz)}. Their morning message comes at 8 there.`);
 }

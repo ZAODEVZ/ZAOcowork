@@ -5,14 +5,14 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { COWORK_PATHS } from './paths';
 import { PROVIDERS, type Provider } from './llm';
+import { DEFAULT_TZ, zoneOf } from './morning';
 
 const USERS_DIR = join(COWORK_PATHS.home, 'users');
 
-// Phase J adds four_hour_nudge - the proactive "do this now" DM that
-// fires every 4h during ET waking hours (8a-10p) to Zaal/Iman/Shawn.
-export type NotifyChannel = 'morning_digest' | 'eod_check' | 'stale_alert' | 'change_events' | 'four_hour_nudge';
+// morning_tasks took the place of four_hour_nudge. Someone who had turned that off stays off.
+export type NotifyChannel = 'morning_digest' | 'eod_check' | 'stale_alert' | 'change_events' | 'morning_tasks';
 
-export const NOTIFY_CHANNELS: readonly NotifyChannel[] = ['morning_digest', 'eod_check', 'stale_alert', 'change_events', 'four_hour_nudge'];
+export const NOTIFY_CHANNELS: readonly NotifyChannel[] = ['morning_digest', 'eod_check', 'stale_alert', 'change_events', 'morning_tasks'];
 
 export interface UserPrefs {
   tg_id: number;
@@ -21,16 +21,18 @@ export interface UserPrefs {
   api_keys?: Partial<Record<Provider, string>>;
   // v2.8 - proactive notification opt-out (default: all channels ON).
   // Stored as { channel: false } for explicit disables. Missing = enabled.
-  notify_disabled?: Partial<Record<NotifyChannel, boolean>>;
+  notify_disabled?: Partial<Record<NotifyChannel | 'four_hour_nudge', boolean>>;
   // v2.11 - if true, natural-language mutations skip the suggest-then-confirm
   // step and write directly. Default: false (confirm flow). Admins typically
   // enable this for daily ops; cautious users leave it off.
   auto_confirm?: boolean;
-  // Phase J followup: per-user mute window for the four_hour_nudge channel.
+  // Phase J followup: per-user mute window for the morning_tasks channel.
   // ISO timestamp - if set and in the future, the scheduler skips the nudge
   // for this user. Cleared via /quiet off or naturally when the time passes.
   // Set via /quiet until HH:MM (today, ET) or /quiet until tomorrow HH:MM.
   quiet_until?: string | null;
+  // Where they are, like "Asia/Singapore". Set with /timezone. Missing = New York.
+  timezone?: string;
   updated_at?: string;
 }
 
@@ -110,6 +112,7 @@ export async function setNotifyChannel(tgId: number, channel: NotifyChannel, ena
   existing.notify_disabled = { ...(existing.notify_disabled ?? {}) };
   if (enabled) {
     delete existing.notify_disabled[channel];
+    if (channel === 'morning_tasks') delete existing.notify_disabled.four_hour_nudge;
   } else {
     existing.notify_disabled[channel] = true;
   }
@@ -119,6 +122,7 @@ export async function setNotifyChannel(tgId: number, channel: NotifyChannel, ena
 export async function isNotifyEnabled(tgId: number, channel: NotifyChannel): Promise<boolean> {
   const prefs = await loadUserPrefs(tgId);
   if (!prefs?.notify_disabled) return true; // default ON
+  if (channel === 'morning_tasks' && prefs.notify_disabled.four_hour_nudge) return false;
   return !prefs.notify_disabled[channel];
 }
 
@@ -158,4 +162,12 @@ export async function isQuietActive(tgId: number): Promise<boolean> {
   const t = new Date(iso).getTime();
   if (!Number.isFinite(t)) return false;
   return t > Date.now();
+}
+
+export async function getTimezone(tgId: number): Promise<string> {
+  return zoneOf((await loadUserPrefs(tgId))?.timezone ?? '') ?? DEFAULT_TZ;
+}
+
+export async function setTimezone(tgId: number, timezone: string): Promise<void> {
+  await saveUserPrefs({ ...((await loadUserPrefs(tgId)) ?? { tg_id: tgId }), timezone });
 }
