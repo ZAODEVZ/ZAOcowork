@@ -14,11 +14,12 @@ export async function sendDM(
   tgId: number,
   channel: NotifyChannel,
   text: string,
+  extra?: Parameters<Api['sendMessage']>[2],
 ): Promise<void> {
   const enabled = await isNotifyEnabled(tgId, channel);
   if (!enabled) return;
   try {
-    await api.sendMessage(tgId, text);
+    await api.sendMessage(tgId, text, extra);
     console.log(`[notify] sent to ${tgId} channel=${channel} len=${text.length}`);
   } catch (err) {
     console.error(`[notify] send to ${tgId} failed (${channel}):`, (err as Error).message);
