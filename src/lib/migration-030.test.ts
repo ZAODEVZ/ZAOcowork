@@ -185,3 +185,48 @@ describe("migration 030 proposals and projects", () => {
     ]);
   }, 30_000);
 });
+
+// Red control: the same rows through the first draft of 030, which had the bugs
+// the tests above guard against. If these start to match, the tests prove nothing.
+describe("migration 030 first draft fails the same checks", () => {
+  const draft = readFileSync(
+    fileURLToPath(new URL("../../supabase/checks/migration-030-first-draft.sql", import.meta.url)),
+    "utf8",
+  );
+  let db: PGlite;
+
+  beforeAll(async () => {
+    db = new PGlite();
+    await db.exec(TABLES + OLD_TASKS);
+    await db.exec(`
+      insert into public.tasks (id, brands) values ('both', '{ZAO Devz,keep,ZAO CreatorZ,other}');
+      insert into public.projects values ('a', 'ZAO Devz');
+      insert into public.task_proposals values
+        ('pending', 'set_brands', 'pending', '{"brands":["ZAO Devz"]}');
+    `);
+    await db.exec(draft);
+  }, 30_000);
+
+  afterAll(async () => {
+    await db.close();
+  });
+
+  it("doubles the tag", async () => {
+    const { rows } = await db.query("select brands from public.tasks where id = 'both'");
+    expect(rows).toEqual([{ brands: ["ZAO CreatorZ", "keep", "ZAO CreatorZ", "other"] }]);
+  });
+
+  it("stamps updated_at", async () => {
+    const { rows } = await db.query(
+      "select id from public.tasks where id in ('tag', 'category') and updated_at < now() - interval '1 day'",
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("leaves projects and pending proposals on the old name", async () => {
+    const projects = await db.query("select brand_default from public.projects");
+    const proposals = await db.query("select payload from public.task_proposals");
+    expect(projects.rows).toEqual([{ brand_default: "ZAO Devz" }]);
+    expect(proposals.rows).toEqual([{ payload: { brands: ["ZAO Devz"] } }]);
+  });
+});
