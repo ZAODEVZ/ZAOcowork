@@ -30,7 +30,7 @@ const SURFACES: Link[] = [
 const BOTS = [
   { label: "ZOE", handle: "@zaoclaw_bot" },
   { label: "ZOL", handle: "@zolbot" },
-  { label: "ZAO Devz", handle: "@zaodevz_bot" },
+  { label: "ZAO CreatorZ", handle: "@zaodevz_bot" },
   { label: "ZAOstock", handle: "@ZAOstockTeamBot" },
   { label: "ZAO Cowork", handle: "@ZAOcoworkingBot" },
 ];

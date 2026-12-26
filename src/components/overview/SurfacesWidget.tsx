@@ -21,7 +21,7 @@ const SURFACES = [
     heartbeatKey: null,
   },
   {
-    name: "ZAO Devz",
+    name: "ZAO CreatorZ",
     handle: "@zaodevz_bot",
     description: "Group dispatch + hourly learning tip",
     color: "bg-green-500/10 border-green-500/20",
