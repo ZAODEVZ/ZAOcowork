@@ -46,7 +46,24 @@ export function isAwake(now: number, tz: string): boolean {
 
 // ---------- which tasks, and why ----------
 
-export interface Pick { id: string; title: string; why: string }
+export interface Ask { q: string; options: string[] }
+export interface Pick { id: string; title: string; why: string; ask?: Ask }
+
+// Whoever writes the task can put the real question in its notes, one a line:
+//   Ask: Should we pay them now? | Yes | Not yet
+// The message then shows the question in place of the title, with the answers as buttons.
+const ASK = /^[ \t]*ask:[ \t]*(.+)$/im;
+
+/** The first question in the notes that has no answer yet. */
+export function askIn(notes: string | undefined): Ask | undefined {
+  const [q, ...options] = (ASK.exec(notes ?? '')?.[1] ?? '').split('|').map((x) => x.trim()).filter(Boolean);
+  return q ? { q, options: options.slice(0, 4) } : undefined;
+}
+/** The notes with that question marked as answered, so it is not asked again. */
+export function markAnswered(notes: string, question: string): string {
+  return notes.split('\n').map((l) => (askIn(l)?.q === question ? l.replace(/ask:/i, 'Answered:') : l)).join('\n');
+}
+const isTheirs = (i: ActionItem, name: string) => (i.assignees?.length ? i.assignees.includes(name) : String(i.owner ?? '').toLowerCase() === name);
 
 const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 const numberOf = (date: string) => Date.parse(`${date}T00:00:00Z`) / DAY;
@@ -69,13 +86,14 @@ function judge(it: ActionItem, now: number, today: string): { score: number; why
   let score = 0;
   const add = (points: number, words: string) => { score += points; why.push(words); };
 
-  if ((it as ActionItem & { serviceClass?: string }).serviceClass === 'Expedite') add(1000, 'It is marked as urgent.');
+  if (it.serviceClass === 'Expedite') add(1000, 'It is marked as urgent.');
 
   const due = /^(\d{4}-\d{2}-\d{2})/.exec(String(it.due ?? '').trim())?.[1];
   const late = due ? numberOf(today) - numberOf(due) : NaN;
   if (late > 0) add(400 + Math.min(late, 100), `It was due ${days(late)} ago.`);
   else if (late === 0) add(450, 'It is due today.');
 
+  if (askIn(it.notes)) add(350, 'Work is waiting for your answer.');
   const waiting = (it.updates ?? []).filter((u) => u.reviewStatus === 'pending').length;
   if (waiting) add(300 + waiting * 10, 'Someone sent an update and is waiting for your yes.');
 
@@ -95,7 +113,7 @@ export function pickTasks(
   { hidden = [], first = [] }: { hidden?: string[]; first?: string[] } = {},
 ): Pick[] {
   const { date } = clock(now, tz);
-  const mine = items.filter((i) => i.status !== 'DONE' && !hidden.includes(i.id) && ['both', owner.toLowerCase()].includes(String(i.owner ?? '').toLowerCase()));
+  const mine = items.filter((i) => i.status !== 'DONE' && !i.archivedAt && !hidden.includes(i.id) && isTheirs(i, owner.toLowerCase()));
   return mine
     .map((i) => {
       const asked = first.includes(i.id), j = judge(i, now, date);
@@ -104,18 +122,20 @@ export function pickTasks(
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, MOST)
-    .map(({ i, why }) => ({ id: i.id, title: plainTitle(i.title), why }));
+    .map(({ i, why }) => ({ id: i.id, title: plainTitle(i.title), why, ask: askIn(i.notes) }));
 }
 
 // ---------- what we remember for each person ----------
 
-export type Mark = 'open' | 'done' | 'later' | 'tomorrow' | 'notmine';
-export interface Sent extends Pick { mark: Mark }
+export type Mark = 'open' | 'answered' | 'done' | 'later' | 'tomorrow' | 'notmine';
+export interface Sent extends Pick { mark: Mark; answer?: string }
 export interface Memory {
   /** The last date, where they are, that got its morning message. */
   last?: string;
   /** Messages by key, so a tap knows which one it was on. */
   sent: Record<string, Sent[]>;
+  /** Which message each Telegram message id was, so a reply finds its task. */
+  ids?: Record<string, string>;
   /** Tasks to bring back today, and when. */
   later: Array<{ id: string; at: number }>;
   /** Tasks to put first tomorrow morning. */
@@ -138,7 +158,8 @@ export function rememberMorning(m: Memory, picks: Pick[], now: number, tz: strin
   m.later = [];
   m.tomorrow = [];
   if (picks.length) m.sent[key] = picks.map((p) => ({ ...p, mark: 'open' }));
-  for (const k of Object.keys(m.sent).sort().slice(0, -KEEP_DAYS * 2)) delete m.sent[k];
+  for (const k of Object.keys(m.sent)) if (numberOf(date) - numberOf(`${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6, 8)}`) > KEEP_DAYS) delete m.sent[k];
+  for (const [n, k] of Object.entries(m.ids ?? {})) if (!m.sent[k]) delete m.ids![n];
   return key;
 }
 
@@ -155,7 +176,7 @@ export function takeLater(m: Memory, now: number, tz: string): { key: string; id
 export function putOff(m: Memory, key: string, id: string, now: number, tz: string): 'later' | 'tomorrow' {
   const at = now + LATER_MS, then = clock(at, tz);
   const today = then.date === clock(now, tz).date && isAwake(at, tz);
-  if (today && !key.includes('r')) { m.later.push({ id, at }); return 'later'; }
+  if (today && !/[rq]/.test(key)) { m.later.push({ id, at }); return 'later'; }
   if (!m.tomorrow.includes(id)) m.tomorrow.push(id);
   return 'tomorrow';
 }
@@ -163,6 +184,7 @@ export function putOff(m: Memory, key: string, id: string, now: number, tz: stri
 // ---------- the words ----------
 
 const SAID: Record<Exclude<Mark, 'open'>, string> = {
+  answered: 'Saved on the task.',
   done: 'Done. Nice one.',
   later: 'OK, I will bring it back later today.',
   tomorrow: 'OK, I will bring it back tomorrow morning.',
@@ -174,22 +196,36 @@ export interface Button { text: string; callback_data: string }
 
 /** The message and its buttons. A task that was answered keeps its line and loses its buttons. */
 export function render(key: string, tasks: Sent[], name: string, urlOf: (id: string) => string): { text: string; buttons: Button[][] } {
-  const one = tasks.length === 1, again = key.includes('r');
-  const head = again ? 'You asked me to bring this back:' : `Good morning ${name}. ${one ? 'One thing' : `${tasks.length} things`} for today:`;
+  const one = tasks.length === 1;
+  const head = key.includes('q') ? 'Next question:' : key.includes('r') ? 'You asked me to bring this back:'
+    : `Good morning ${name}. ${one ? (tasks[0].ask ? 'One question' : 'One thing') : `${tasks.length} things`} for today:`;
   const body = tasks.map((t, i) => [
-    `${one ? '' : `${i + 1}. `}${t.title}`,
+    `${one ? '' : `${i + 1}. `}${t.ask?.q ?? t.title}`,
+    ...(t.answer ? [`Your answer: ${t.answer}`] : []),
     ...(t.mark === 'open' ? [...(t.why ? [`Why now: ${t.why}`] : []), urlOf(t.id)] : [SAID[t.mark]]),
   ].join('\n'));
   const buttons = tasks.flatMap((t, i) => {
     if (t.mark !== 'open') return [];
     const n = one ? '' : `${i + 1}. `;
-    return [[['Done', 'd'], ['Later today', 'l'], ['Not mine', 'n']].map(([text, act]) => ({ text: n + text, callback_data: `mt:${act}:${key}:${t.id}` }))];
+    const row = (all: string[][]) => all.map(([text, act]) => ({ text: n + text, callback_data: `mt:${act}:${key}:${t.id}` }));
+    const rest = [['Later today', 'l'], ['Not mine', 'n']];
+    if (!t.ask) return [row([['Done', 'd'], ...rest])];
+    return [...(t.ask.options.length ? [row(t.ask.options.map((o, x) => [o, String(x)]))] : []), row(rest)];
   });
-  return { text: [head, ...body].join('\n\n'), buttons };
+  const open = tasks.filter((t) => t.mark === 'open');
+  const foot = open.some((t) => t.ask) ? [one ? 'Tap an answer, or reply here in your own words.' : 'Reply here to answer in your own words. Start with the number, like: 2 yes, go ahead'] : [];
+  return { text: [head, ...body, ...foot].join('\n\n'), buttons };
 }
 
 /** Reads a button back: { act, key, id }, or null when it is not one of ours. */
-export function readTap(data: string | undefined): { act: 'd' | 'l' | 'n'; key: string; id: string } | null {
-  const m = /^mt:([dln]):(\d{8}(?:r[\w-]+)?):([\w-]+)$/.exec(data ?? '');
-  return m && { act: m[1] as 'd' | 'l' | 'n', key: m[2], id: m[3] };
+export function readTap(data: string | undefined): { act: string; key: string; id: string } | null {
+  const m = /^mt:([dln0-3]):(\d{8}(?:[rq][\w-]+)?):([\w-]+)$/.exec(data ?? '');
+  return m && { act: m[1], key: m[2], id: m[3] };
+}
+
+/** Which task a typed reply is about. Null when there is more than one and it has no number. */
+export function readReply(tasks: Sent[], text: string): { task: Sent; answer: string } | null {
+  const n = /^(\d)\s*[.):,-]?\s+(\S[\s\S]*)$/.exec(text.trim()), open = tasks.filter((t) => t.mark === 'open');
+  if (tasks.length > 1 && n && tasks[Number(n[1]) - 1]) return { task: tasks[Number(n[1]) - 1], answer: n[2] };
+  return open.length === 1 || tasks.length === 1 ? { task: open[0] ?? tasks[0], answer: text.trim() } : null;
 }

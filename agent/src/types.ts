@@ -50,7 +50,13 @@ export interface ActionItem {
   // task metadata. Loosely typed since the bot only reads a couple of fields.
   // (These were missing from the bot's ActionItem, so `tsc --noEmit` failed on
   // commands.ts/scheduler.ts — masked because the bot runs via tsx, audit A-typecheck.)
-  comments?: Array<{ id?: string; userId?: string; content?: string; createdAt?: string }>;
+  comments?: Array<{ id?: string; userId?: string; displayName?: string; content?: string; createdAt?: string }>;
+  /** Everyone on the task, as lowercase names. It wins over owner, as on the website. */
+  assignees?: string[];
+  serviceClass?: string;
+  archivedAt?: string;
+  /** The task's whole metadata as it was read, so a save keeps what the bot does not know about. */
+  meta?: Record<string, unknown>;
   updates?: Array<{ reviewStatus?: string; createdAt?: string; [k: string]: unknown }>;
   activity?: Array<{ createdAt: string; [k: string]: unknown }>;
 }

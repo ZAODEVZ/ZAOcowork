@@ -34,7 +34,7 @@ const STATUS_FROM_DB: Record<string, ActionStatus> = {
 const TASK_COLUMNS =
   'id, legacy_id, title, status, owner_id, created_by, completed_by, category, ' +
   'priority, phase, important, urgent, due, notes, completed_at, created_at, ' +
-  'updated_at, metadata, brands, source, project_id';
+  'updated_at, metadata, brands, source, project_id, service_class, archived_at';
 
 let cachedClient: SupabaseClient | null = null;
 function db(): SupabaseClient {
@@ -73,6 +73,8 @@ interface TaskRow {
   // future writes.
   source?: string | null;
   project_id?: string | null;
+  service_class?: string | null;
+  archived_at?: string | null;
 }
 
 interface TeamMaps {
@@ -115,12 +117,15 @@ function rowToItem(row: TaskRow, team: TeamMaps): ActionItem {
   const createdByName = row.created_by ? team.idToOwner.get(row.created_by) : null;
   const completedByName = row.completed_by ? team.idToOwner.get(row.completed_by) : null;
   const dueMeta = typeof meta.due === 'string' ? meta.due : null;
+  const list = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : undefined);
+  const assignees = list<unknown>(meta.assignees)?.map((a) => String(a).toLowerCase());
   return {
     dbId: row.id,
     id: row.legacy_id ?? row.id,
     title: row.title,
     createdBy: createdByName ?? '',
-    owner: (ownerName as Owner) ?? 'Both',
+    // Nobody on it is Open, as on the website. It used to read as Both, which put every unowned task on every list.
+    owner: (ownerName as Owner) ?? ((assignees?.length ?? 0) > 1 ? 'Both' : 'Open'),
     status: STATUS_FROM_DB[row.status] ?? 'TODO',
     category: row.category ?? 'Other',
     priority: (row.priority as Priority) ?? 'P2',
@@ -129,17 +134,49 @@ function rowToItem(row: TaskRow, team: TeamMaps): ActionItem {
     completedAt: row.completed_at ?? '',
     completedBy: completedByName ?? '',
     phase: (row.phase as Phase) ?? 'Define',
-    due: dueMeta ?? row.due ?? '',
+    due: row.due ?? dueMeta ?? '',
     notes: row.notes ?? '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     brands: Array.isArray(row.brands) ? row.brands : [],
     source: row.source ?? undefined,
     projectId: row.project_id ?? null,
+    assignees,
+    comments: list(meta.comments),
+    updates: list(meta.updates),
+    activity: list(meta.activity),
+    serviceClass: row.service_class ?? undefined,
+    archivedAt: row.archived_at ?? undefined,
+    meta,
   };
 }
 
-function itemToRow(item: ActionItem, team: TeamMaps): Record<string, unknown> {
+/** Who is on a task when it is given to this owner. */
+function assigneesFor(owner: string): string[] {
+  if (owner === 'Both') return ['zaal', 'iman'];
+  return owner === 'Open' || !owner ? [] : [owner.toLowerCase()];
+}
+
+/** Only what changed since the task was read. Everything else on it, comments and history too, is left alone. */
+export function changesToRow(before: ActionItem, after: ActionItem, team: TeamMaps): Record<string, unknown> {
+  const next = before.owner === after.owner ? after : { ...after, assignees: assigneesFor(after.owner) };
+  const was = itemToRow(before, team), now = itemToRow(next, team);
+  const out: Record<string, unknown> = { updated_at: now.updated_at };
+  for (const k of Object.keys(now)) if (JSON.stringify(now[k]) !== JSON.stringify(was[k])) out[k] = now[k];
+  for (const k of ['legacy_source', 'legacy_id', 'kind', 'project', 'created_at']) delete out[k];
+  return out;
+}
+
+/** The metadata with the parts the bot can change put back in. */
+function metaOf(item: ActionItem, dueIsDate: boolean): Record<string, unknown> {
+  const { due: _old, ...meta } = item.meta ?? {};
+  if (item.due && !dueIsDate) meta.due = item.due;
+  if (item.assignees) meta.assignees = item.assignees;
+  if (item.comments) meta.comments = item.comments;
+  return meta;
+}
+
+export function itemToRow(item: ActionItem, team: TeamMaps): Record<string, unknown> {
   // 'Both' / 'Open' are not real people - they resolve to a null owner FK.
   const ownerKey =
     item.owner && item.owner !== 'Both' && item.owner !== 'Open'
@@ -163,13 +200,13 @@ function itemToRow(item: ActionItem, team: TeamMaps): Record<string, unknown> {
     phase: item.phase || null,
     important: Boolean(item.important),
     urgent: Boolean(item.urgent),
-    // structured date column for SQL filtering; raw string preserved in metadata
+    // a date goes in its own column, free text like "end of Q2" in metadata
     due: dueIsDate ? item.due : null,
     notes: item.notes || null,
     completed_at: item.completedAt || null,
     created_at: item.createdAt || new Date().toISOString(),
     updated_at: new Date().toISOString(),
-    metadata: item.due ? { due: item.due } : {},
+    metadata: metaOf(item, dueIsDate),
     brands: Array.isArray(item.brands) ? item.brands : [],
     // Doc 765 columns. source defaults to 'human-bot' since the only
     // writer using this path today is the Telegram bot. project_id
@@ -192,11 +229,16 @@ export async function fetchActions(): Promise<ActionsWithSha> {
   // and bug-fix tasks from the bot. Now they all show; writes target the
   // row by UUID (dbId), so cross-source tasks are fully editable from /done,
   // /assign, /wip, etc.
-  const { data, error } = await db()
-    .from('tasks')
-    .select(TASK_COLUMNS);
-  if (error) throw new Error(`tasks read failed: ${error.message}`);
-  const items = ((data ?? []) as unknown as TaskRow[])
+  // In pages: one read stops at 1000 rows without saying so, and the board is bigger than that.
+  const PAGE = 1000, rows: TaskRow[] = [];
+  for (;;) {
+    const { data, error } = await db().from('tasks').select(TASK_COLUMNS).order('id', { ascending: true }).range(rows.length, rows.length + PAGE - 1);
+    if (error) throw new Error(`tasks read failed: ${error.message}`);
+    const page = (data ?? []) as unknown as TaskRow[];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  const items = rows
     .map((row) => rowToItem(row, team))
     .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
   const file: ActionsFile = { updatedAt: new Date().toISOString(), items };
@@ -228,25 +270,27 @@ async function applyDiff(
   after: ActionItem[],
   team: TeamMaps,
 ): Promise<void> {
-  const beforeById = new Map(before.map((i) => [i.id, i]));
-  const afterById = new Map(after.map((i) => [i.id, i]));
+  // By the row's own id: two tasks from different places can share a number.
+  const key = (i: ActionItem) => i.dbId ?? i.id;
+  const beforeById = new Map(before.map((i) => [key(i), i]));
+  const afterById = new Map(after.map((i) => [key(i), i]));
 
-  const inserts = after.filter((i) => !beforeById.has(i.id));
+  const inserts = after.filter((i) => !beforeById.has(key(i)));
   const updates = after.filter((i) => {
-    const prev = beforeById.get(i.id);
+    const prev = beforeById.get(key(i));
     return prev && JSON.stringify(prev) !== JSON.stringify(i);
   });
   // Map deleted items to their Supabase UUIDs (dbId). Items missing dbId are
   // not in the DB yet, so they are no-op deletes - drop them safely.
   const deleteDbIds = before
-    .filter((i) => !afterById.has(i.id))
+    .filter((i) => !afterById.has(key(i)))
     .map((i) => i.dbId)
     .filter((v): v is string => Boolean(v));
 
   if (inserts.length) {
     const { error } = await db()
       .from('tasks')
-      .insert(inserts.map((i) => itemToRow(i, team)));
+      .insert(inserts.map((i) => itemToRow({ ...i, assignees: i.assignees ?? assigneesFor(i.owner) }, team)));
     if (error) throw new Error(`task insert failed: ${error.message}`);
   }
   for (const item of updates) {
@@ -256,7 +300,7 @@ async function applyDiff(
     }
     const { error } = await db()
       .from('tasks')
-      .update(itemToRow(item, team))
+      .update(changesToRow(beforeById.get(key(item))!, item, team))
       .eq('id', item.dbId);
     if (error) throw new Error(`task update failed (${item.id}): ${error.message}`);
   }

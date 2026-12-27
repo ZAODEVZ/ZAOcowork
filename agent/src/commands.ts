@@ -13,7 +13,7 @@ import { bonfireHook } from './teams';
 import type { TeamEventOp } from './teams';
 import type { ActionItem, ActionStatus, Owner, Priority } from './types';
 import { OWNERS } from './types';
-import { clock, zoneOf } from './morning';
+import { clock, markAnswered, zoneOf } from './morning';
 import { getQuietUntil, getTimezone, setQuietUntil, setTimezone } from './users';
 
 const PRIORITIES: readonly Priority[] = ['P1', 'P2', 'P3'];
@@ -547,13 +547,29 @@ export async function closeTask(ctx: Context, id: string): Promise<boolean> {
   return Boolean(item);
 }
 
+/** Puts their answer on the task as a comment, and marks the question as answered. True when the task was there. */
+export async function answerTask(ctx: Context, id: string, question: string | undefined, answer: string): Promise<boolean> {
+  const by = callerDisplayName(ctx), me = await ownerForCtx(ctx);
+  const item = await mutateActions(async (data) => {
+    const result = findItemById(data.items, id);
+    if (!result) return null;
+    const now = new Date().toISOString();
+    const content = question ? `Question: ${question}\nAnswer: ${answer}` : answer;
+    result.comments = [...(result.comments ?? []), { id: `tg-${Date.now()}`, userId: me === 'Open' ? by : me.toLowerCase(), displayName: by, content, createdAt: now }];
+    if (question) result.notes = markAnswered(result.notes, question);
+    result.updatedAt = now;
+    return { data, commitMessage: `bot: answer #${id} by ${by}`, result };
+  });
+  return Boolean(item);
+}
+
 /** Not mine: their own task goes back to Open. A shared one stays as it is, and only leaves their morning message.
  *  'moved' or 'shared', or null when the task is gone. */
 export async function dropTask(ctx: Context, id: string): Promise<'moved' | 'shared' | null> {
   const me = await ownerForCtx(ctx), by = callerDisplayName(ctx);
   const { data: board } = await fetchActions(), now = findItemById(board.items, id);
   if (!now) return null;
-  if (now.owner !== me) return now.owner === 'Both' ? 'shared' : 'moved';
+  if (now.owner !== me) return now.owner === 'Both' || now.assignees?.includes(me.toLowerCase()) ? 'shared' : 'moved';
   const item = await mutateActions(async (data) => {
     const result = findItemById(data.items, id);
     if (!result || result.owner !== me) return null;

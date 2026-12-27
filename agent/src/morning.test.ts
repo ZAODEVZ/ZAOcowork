@@ -1,9 +1,9 @@
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActionItem } from './types';
 
 // One folder for the whole file: users.ts works out its path once, when it is loaded.
-const h = await vi.hoisted(async () => ({ home: (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'morning-')), items: [] as ActionItem[], reads: 0, closed: [] as string[], dropped: [] as string[], fail: false }));
+const h = await vi.hoisted(async () => ({ home: (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'morning-')), items: [] as ActionItem[], reads: 0, closed: [] as string[], dropped: [] as string[], fail: false, answers: [] as string[][], sent: 1 }));
 vi.mock('./paths', () => ({ COWORK_PATHS: { home: h.home } }));
 vi.mock('./actions-store', () => ({ fetchActions: async () => { h.reads++; return { data: { updatedAt: '', items: h.items } }; } }));
 vi.mock('./roster', () => ({ rosterView: async () => ({ ownerByTgId: new Map([[1, 'Zaal'], [2, 'Samantha']]), nameByTgId: new Map([[1, 'Zaal'], [2, 'Samantha']]) }) }));
@@ -12,10 +12,15 @@ vi.mock('./commands', () => ({
   taskUrl: (id: string) => `https://www.thezao.xyz/todo/${id}`,
   closeTask: async (_: unknown, id: string) => { if (h.fail) throw new Error('down'); h.closed.push(id); return true; },
   dropTask: async (_: unknown, id: string) => { h.dropped.push(id); return h.items.find((i) => i.id === id)?.owner === 'Both' ? 'shared' : 'moved'; },
+  answerTask: async (_: unknown, id: string, q: string | undefined, a: string) => {
+    if (h.fail) throw new Error('down');
+    h.answers.push([id, q ?? '', a]); const { markAnswered } = await import('./morning');
+    h.items = h.items.map((i) => (i.id === id && q ? { ...i, notes: markAnswered(i.notes, q) } : i)); return h.items.some((i) => i.id === id);
+  },
 }));
 
-import { clock, emptyMemory, morningDue, pickTasks, plainTitle, putOff, readTap, zoneOf } from './morning';
-import { handleMorningCallback, runMorningTasks } from './morning-bot';
+import { askIn, clock, emptyMemory, morningDue, pickTasks, plainTitle, putOff, readTap, zoneOf } from './morning';
+import { handleMorningCallback, handleMorningReply, runMorningTasks } from './morning-bot';
 import { getTimezone, setNotifyChannel, setQuietUntil, setTimezone, saveUserPrefs } from './users';
 
 const SG = 'Asia/Singapore', NY = 'America/New_York', H = 3_600_000, Q = H / 4;
@@ -28,17 +33,23 @@ const HANDOFF = task('9678', { title: 'Handoff: Answer the five operator questio
 
 type Out = { at: number; to: number; text: string; buttons: { text: string; callback_data: string }[][] };
 let out: Out[] = [], now = START;
-const bot = { api: { sendMessage: async (to: number, text: string, x?: { reply_markup?: { inline_keyboard: Out['buttons'] } }) => { out.push({ at: now, to, text, buttons: x?.reply_markup?.inline_keyboard ?? [] }); } } } as never;
+const bot = { api: { sendMessage: async (to: number, text: string, x?: { reply_markup?: { inline_keyboard: Out['buttons'] } }) => { out.push({ at: now, to, text, buttons: x?.reply_markup?.inline_keyboard ?? [] }); return { message_id: out.length + 100 * h.sent++ }; }, editMessageText: async () => ({}) } } as { api: never };
 /** Runs the clock the way the bot does, every 15 minutes. */
-const run = async (from: number, hours: number) => { for (now = from; now < from + hours * H; now += Q) { vi.setSystemTime(now); await runMorningTasks(bot, now); } };
+const run = async (from: number, hours: number) => { for (now = from; now < from + hours * H; now += Q) { vi.setSystemTime(now); await runMorningTasks(bot as never, now); } };
 const tap = async (data: string, who = 1) => {
   const got = { said: '', text: '', buttons: [] as Out['buttons'] };
-  const ours = await handleMorningCallback({ callbackQuery: { data }, from: { id: who }, answerCallbackQuery: async (t: string) => { got.said = t; }, editMessageText: async (t: string, x: { reply_markup: { inline_keyboard: Out['buttons'] } }) => { got.text = t; got.buttons = x.reply_markup.inline_keyboard; } } as never);
+  const ours = await handleMorningCallback({ api: bot.api, callbackQuery: { data }, from: { id: who }, answerCallbackQuery: async (t: string) => { got.said = t; }, editMessageText: async (t: string, x: { reply_markup: { inline_keyboard: Out['buttons'] } }) => { got.text = t; got.buttons = x.reply_markup.inline_keyboard; } } as never);
   return { ...got, ours };
+};
+/** Zaal types a reply to the nth message we sent. */
+const reply = async (n: number, text: string) => {
+  const got = { said: '', ours: false }, ids = JSON.parse(readFileSync(`${h.home}/morning/1.json`, 'utf8')).ids as Record<string, string>;
+  got.ours = await handleMorningReply({ api: bot.api, chat: { type: 'private' }, from: { id: 1 }, message: { reply_to_message: { message_id: Number(Object.keys(ids)[n]) } }, reply: async (t: string) => { got.said = t; } } as never, text);
+  return got;
 };
 const wall = (o: Out, tz = SG) => clock(o.at, tz).time;
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}); for (const d of ['users', 'morning']) rmSync(`${h.home}/${d}`, { recursive: true, force: true }); Object.assign(h, { items: [HANDOFF], reads: 0, closed: [], dropped: [], fail: false }); out = []; now = START; vi.setSystemTime(now); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}); for (const d of ['users', 'morning']) rmSync(`${h.home}/${d}`, { recursive: true, force: true }); Object.assign(h, { items: [HANDOFF], reads: 0, closed: [], dropped: [], answers: [], fail: false }); out = []; now = START; vi.setSystemTime(now); });
 afterAll(() => { vi.useRealTimers(); rmSync(h.home, { recursive: true, force: true }); });
 
 describe('when it comes', () => {
@@ -74,7 +85,7 @@ describe('what it says', () => {
     const got = pickTasks([
       task('1', { due: '2026-12-24' }), task('2', { due: '2026-12-27' }), task('3', { status: 'WIP', priority: 'P1' }), task('4', { status: 'BLOCKED', priority: 'P1' }),
       task('5', { owner: 'Iman', due: '2026-12-01' }), task('6', { owner: 'Open', due: '2026-12-01' }), task('7', { status: 'DONE', due: '2026-12-01' }), task('8'),
-      task('9', { owner: 'Both', updates: [{ reviewStatus: 'pending' }] }),
+      task('9', { owner: 'Both', assignees: ['zaal', 'iman'], updates: [{ reviewStatus: 'pending' }] }),
     ], 'Zaal', START + 8 * H, SG);
     expect(got.map((t) => [t.id, t.why])).toEqual([['2', 'It is due today.'], ['1', 'It was due 3 days ago.'], ['9', 'Someone sent an update and is waiting for your yes.']]);
   });
@@ -92,7 +103,7 @@ describe('what it says', () => {
 });
 
 describe('the buttons', () => {
-  beforeEach(async () => { h.items = [HANDOFF, task('2', { due: '2026-12-20', owner: 'Both' })]; await setTimezone(1, SG); await run(START, 8.25); });
+  beforeEach(async () => { h.items = [HANDOFF, task('2', { due: '2026-12-20', owner: 'Both', assignees: ['zaal', 'iman'] })]; await setTimezone(1, SG); await run(START, 8.25); });
   const key = (act: string, id: string, k = '20261227') => `mt:${act}:${k}:${id}`;
 
   it('Done closes it once and keeps the other one', async () => {
@@ -127,6 +138,40 @@ describe('the buttons', () => {
   });
   it("someone else cannot use the buttons on Zaal's message", async () => { expect((await tap(key('d', '9678'), 2)).said).toMatch(/too old/); expect(h.closed).toEqual([]); });
   it('leaves other buttons alone', async () => { expect((await tap('list:all')).ours).toBe(false); expect(readTap('mt:x:20261227:1')).toBeNull(); });
+});
+
+describe('real questions', () => {
+  const ASKS = 'Long note for whoever works on it.\nAsk: Ten people earned Respect in November 2025 and never got it. Should we give it to them now? | Yes | No\nAsk: Should new members be able to vote?';
+  const start = async (more: ActionItem[] = []) => { h.items = [task('9678', { notes: ASKS }), ...more]; await setTimezone(1, SG); await run(START, 8.25); };
+
+  it('shows the question with its answers as buttons', async () => {
+    await start();
+    expect(out[0].text).toBe('Good morning Zaal. One question for today:\n\nTen people earned Respect in November 2025 and never got it. Should we give it to them now?\nWhy now: Work is waiting for your answer.\nhttps://www.thezao.xyz/todo/9678\n\nTap an answer, or reply here in your own words.');
+    expect(out[0].buttons.map((r) => r.map((b) => b.text))).toEqual([['Yes', 'No'], ['Later today', 'Not mine']]);
+    for (const b of out[0].buttons.flat()) expect(Buffer.byteLength(b.callback_data)).toBeLessThanOrEqual(64);
+  });
+  it('a tap saves the answer and brings the next question, a typed reply answers that one, then it stops', async () => {
+    await start();
+    const r = await tap(out[0].buttons[0][0].callback_data);
+    expect(r.said).toBe('Saved on the task.'); expect(r.text).toContain('Your answer: Yes');
+    expect(out).toHaveLength(2); expect(out[1].text).toMatch(/^Next question:\n\nShould new members be able to vote\?/);
+    const typed = await reply(1, 'yes, after 3 games');
+    expect(typed).toEqual({ ours: true, said: 'Saved on the task.' });
+    expect(h.answers.map((a) => [a[0], a[2]])).toEqual([['9678', 'Yes'], ['9678', 'yes, after 3 games']]);
+    expect(out).toHaveLength(2); expect((await tap(out[0].buttons[0][1].callback_data)).said).toBe('You already answered this one.');
+  });
+  it('with more than one task a reply needs its number', async () => {
+    await start([task('2', { due: '2026-12-20' })]);
+    expect((await reply(0, 'go ahead')).said).toMatch(/^Which one\?/); expect(h.answers).toEqual([]);
+    await reply(0, '1 go ahead'); expect(h.answers).toEqual([['2', '', 'go ahead']]);
+  });
+  it('a reply to some other message is left for the rest of the bot', async () => {
+    await start();
+    expect(await handleMorningReply({ chat: { type: 'private' }, from: { id: 1 }, message: { reply_to_message: { message_id: 999999 } } } as never, 'hi')).toBe(false);
+    expect(await handleMorningReply({ chat: { type: 'private' }, from: { id: 1 }, message: {} } as never, 'hi')).toBe(false);
+  });
+  it('says so when an answer did not save', async () => { await start(); h.fail = true; expect((await reply(0, 'yes')).said).toBe('That did not save. Send it again in a moment.'); });
+  it('only a line that starts with Ask counts', () => { expect(askIn('Task: ask: x\nplease ask Zaal')).toBeUndefined(); expect(askIn('ask: A? | B')).toEqual({ q: 'A?', options: ['B'] }); });
 });
 
 describe('places', () => {
