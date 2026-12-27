@@ -57,7 +57,7 @@ import {
 } from './user-commands';
 import { cmdAddChat, cmdAddUser, cmdReload, cmdTeam, cmdWhoami } from './roster-commands';
 import { cmdNotify } from './notify-commands';
-import { handleMorningCallback } from './morning-bot';
+import { handleMorningCallback, handleMorningReply } from './morning-bot';
 import { cmdJuke } from './juke-commands';
 import { rosterView } from './roster';
 import { startScheduler } from './scheduler';
@@ -293,6 +293,7 @@ bot.on('message:text', async (ctx) => {
   // v2.13 - intercept "autonomy on/off" + aliases BEFORE the LLM sees it.
   // Iman tried "Autonomy on" in plain English and got nothing useful.
   if (await maybeHandleAutoConfirmNL(ctx, text)) return;
+  if (await handleMorningReply(ctx, text)) return;
 
   const scope = chatScopeOf(ctx);
   const blocks = await buildMemoryBlocks(scope);
