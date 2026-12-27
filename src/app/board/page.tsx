@@ -171,7 +171,7 @@ export default async function BoardPage({
             items={portalItems}
             currentUser={user}
             portalCategories={CATEGORIES}
-            defaultCategory="ZAO Devz"
+            defaultCategory="ZAO CreatorZ"
             urlBrand={urlBrand}
             urlProjectId={urlProject?.id ?? null}
             urlProjectSlug={urlProjectSlug}

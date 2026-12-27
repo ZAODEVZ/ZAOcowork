@@ -113,6 +113,11 @@ describe("enum coercion falls back instead of throwing", () => {
     expect(asServiceClass("Expedite")).toBe("Expedite");
   });
 
+  it("maps the retired ZAO Devz category to ZAO CreatorZ", () => {
+    // Rows not yet retagged by migration 030 must survive a save.
+    expect(asCategory("ZAO Devz")).toBe("ZAO CreatorZ");
+  });
+
   it("asTaskType returns undefined rather than a default", () => {
     // Unlike the others this field is genuinely optional, so it must not
     // invent a value - normalizeItem keeps absent fields absent.
